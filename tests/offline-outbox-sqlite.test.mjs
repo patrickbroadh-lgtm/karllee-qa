@@ -48,3 +48,17 @@ test('reopened adapter does not replay an interrupted claim',async()=>{
   await queue.claim(userId,projectId,draft.id,now);
   await assert.rejects(new SQLiteOfflineOutbox(db).claim(userId,projectId,draft.id,now));
 });
+
+test('snapshot retrieval is scoped and missing records return null',async()=>{
+  const {queue}=setup();
+  await queue.enqueue(draft,userId,projectId);
+  assert.equal((await queue.get(userId,projectId,draft.id)).state,'pending');
+  assert.equal(await queue.get(projectId,projectId,draft.id),null);
+  assert.equal(await queue.get(userId,userId,draft.id),null);
+});
+test('snapshot of interrupted claim is conflict, not a replay candidate',async()=>{
+  const {queue,db}=setup();
+  await queue.enqueue(draft,userId,projectId);
+  await queue.claim(userId,projectId,draft.id,now);
+  assert.equal((await new SQLiteOfflineOutbox(db).get(userId,projectId,draft.id)).state,'conflict');
+});
