@@ -35,4 +35,16 @@ export class SQLiteOfflineOutbox {
     if (result.changes !== 1) throw new Error('Offline draft changed during claim');
     return claimed;
   }
+  /** Read a scoped snapshot. An interrupted sending record is displayed as
+   * conflict, never as eligible for replay. This read does not mutate storage.
+   */
+  async get(userId: string, projectId: string, draftId: string): Promise<OfflineOutboxItem | null> {
+    const row = await this.db.getFirstAsync<{ record: string }>(
+      'SELECT record FROM qa_offline_outbox_v1 WHERE user_id = ? AND project_id = ? AND draft_id = ?', userId, projectId, draftId);
+    if (!row) return null;
+    const item = restoreOfflineOutboxItem(JSON.parse(row.record));
+    assertOfflineDraftOwner(item.draft, userId, projectId);
+    if (item.draft.id !== draftId) throw new Error('Offline draft identifier mismatch');
+    return item;
+  }
 }
