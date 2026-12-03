@@ -1,5 +1,5 @@
 import type { SQLiteDatabase } from 'expo-sqlite';
-import { newOfflineOutboxItem, claimOfflineOutboxItem, type OfflineOutboxItem } from './offline-outbox-state.ts';
+import { newOfflineOutboxItem, claimOfflineOutboxItem, settleOfflineOutboxItem, type OfflineOutboxItem } from './offline-outbox-state.ts';
 import { restoreOfflineOutboxItem } from './offline-outbox-restore.ts';
 import { assertOfflineDraftOwner } from './offline-draft-envelope.ts';
 
@@ -34,6 +34,23 @@ export class SQLiteOfflineOutbox {
       JSON.stringify(claimed), userId, projectId, draftId, row.record);
     if (result.changes !== 1) throw new Error('Offline draft changed during claim');
     return claimed;
+  }
+  /** Persist only the exact claimed snapshot. A stale worker cannot settle a newer attempt.
+   * The caller must verify active auth and the server response before calling.
+   * Automatic retry remains disabled here until server idempotency is proven.
+   */
+  async settle(userId: string, projectId: string, claimed: OfflineOutboxItem,
+    outcome: { ok: true } | { ok: false; status: number | null; networkFailure?: boolean },
+    nowMs: number): Promise<OfflineOutboxItem> {
+    assertOfflineDraftOwner(claimed.draft, userId, projectId);
+    const safeOutcome = outcome.ok ? { ok: true as const } :
+      { ok: false as const, status: outcome.status, networkFailure: outcome.networkFailure };
+    const next = settleOfflineOutboxItem(claimed, safeOutcome, nowMs);
+    const result = await this.db.runAsync(
+      'UPDATE qa_offline_outbox_v1 SET record = ? WHERE user_id = ? AND project_id = ? AND draft_id = ? AND record = ?',
+      JSON.stringify(next), userId, projectId, claimed.draft.id, JSON.stringify(claimed));
+    if (result.changes !== 1) throw new Error('Offline draft changed during settlement');
+    return next;
   }
   /** Read a scoped snapshot. An interrupted sending record is displayed as
    * conflict, never as eligible for replay. This read does not mutate storage.
