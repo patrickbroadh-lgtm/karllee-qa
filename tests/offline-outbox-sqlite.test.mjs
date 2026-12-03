@@ -62,3 +62,25 @@ test('snapshot of interrupted claim is conflict, not a replay candidate',async()
   await queue.claim(userId,projectId,draft.id,now);
   assert.equal((await new SQLiteOfflineOutbox(db).get(userId,projectId,draft.id)).state,'conflict');
 });
+
+test('only one concurrent settlement wins and success persists',async()=>{
+  const {queue}=setup();
+  await queue.enqueue(draft,userId,projectId);
+  const claimed=await queue.claim(userId,projectId,draft.id,now);
+  const results=await Promise.allSettled([
+    queue.settle(userId,projectId,claimed,{ok:true},now),
+    queue.settle(userId,projectId,claimed,{ok:true},now)
+  ]);
+  assert.equal(results.filter(r=>r.status==='fulfilled').length,1);
+  assert.equal((await queue.get(userId,projectId,draft.id)).state,'sent');
+});
+test('ambiguous failure persists conflict even with unexpected retry flag',async()=>{
+  const {queue}=setup();
+  await queue.enqueue(draft,userId,projectId);
+  const claimed=await queue.claim(userId,projectId,draft.id,now);
+  await assert.rejects(queue.settle(projectId,projectId,claimed,{ok:true},now));
+  await queue.settle(userId,projectId,claimed,{ok:false,status:null,networkFailure:true,serverIdempotencyVerified:true},now);
+  assert.equal((await queue.get(userId,projectId,draft.id)).state,'conflict');
+  await assert.rejects(queue.settle(userId,projectId,claimed,{ok:true},now));
+  await assert.rejects(queue.claim(userId,projectId,draft.id,now));
+});
