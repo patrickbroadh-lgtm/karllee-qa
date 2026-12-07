@@ -8,7 +8,11 @@ import { assertOfflineDraftOwner } from './offline-draft-envelope.ts';
  * Do not enable replay until server idempotency and device acceptance are verified.
  */
 export class SQLiteOfflineOutbox {
-  constructor(private readonly db: SQLiteDatabase) {}
+  private readonly db: SQLiteDatabase;
+
+  constructor(db: SQLiteDatabase) {
+    this.db = db;
+  }
   async initialize(): Promise<void> {
     await this.db.execAsync(`CREATE TABLE IF NOT EXISTS qa_offline_outbox_v1 (
       user_id TEXT NOT NULL, project_id TEXT NOT NULL, draft_id TEXT NOT NULL,
