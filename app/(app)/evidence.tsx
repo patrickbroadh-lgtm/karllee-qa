@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { router, useLocalSearchParams } from 'expo-router';
 import { File } from 'expo-file-system';
 import * as Crypto from 'expo-crypto';
@@ -45,6 +45,8 @@ export default function EvidenceScreen() {
   const [items, setItems] = useState<EvidenceItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  // A synchronous lock covers native pickers as well as file reads and uploads.
+  const uploadLock = useRef(false);
   const [error, setError] = useState('');
   const [notice, setNotice] = useState('');
 
@@ -92,7 +94,9 @@ export default function EvidenceScreen() {
   }, [inspectionId, session?.user.id]);
 
   async function pickAndUpload(source: 'camera' | 'library') {
-    if (!inspectionId || !organisationId || !canUpload || uploading) return;
+    if (!inspectionId || !organisationId || !canUpload || loading || uploadLock.current) return;
+    uploadLock.current = true;
+    setUploading(true);
     setError('');
     setNotice('');
     try {
@@ -112,7 +116,6 @@ export default function EvidenceScreen() {
       const prepared = preparePhotoUpload({
         asset, sizeBytes: file.size, organisationId, inspectionId, fileId: Crypto.randomUUID(),
       });
-      setUploading(true);
       const bytes = await file.arrayBuffer();
       if (bytes.byteLength !== prepared.sizeBytes) {
         throw new Error('Photograph changed while being read. Please select it again.');
@@ -131,12 +134,15 @@ export default function EvidenceScreen() {
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'Evidence upload failed.');
     } finally {
+      uploadLock.current = false;
       setUploading(false);
     }
   }
 
   async function pickCertificateAndUpload() {
-    if (!inspectionId || !organisationId || !canUpload || uploading) return;
+    if (!inspectionId || !organisationId || !canUpload || loading || uploadLock.current) return;
+    uploadLock.current = true;
+    setUploading(true);
     setError('');
     setNotice('');
     try {
@@ -152,7 +158,6 @@ export default function EvidenceScreen() {
         asset, sizeBytes: file.size, organisationId, inspectionId,
         fileId: Crypto.randomUUID(),
       });
-      setUploading(true);
       const bytes = await file.arrayBuffer();
       if (bytes.byteLength !== prepared.sizeBytes) {
         throw new Error('PDF changed while being read. Please select it again.');
@@ -170,6 +175,7 @@ export default function EvidenceScreen() {
     } catch (uploadError) {
       setError(uploadError instanceof Error ? uploadError.message : 'PDF attachment failed.');
     } finally {
+      uploadLock.current = false;
       setUploading(false);
     }
   }
