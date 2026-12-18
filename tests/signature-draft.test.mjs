@@ -25,3 +25,17 @@ test('rejects unbounded stroke and point counts', () => {
   assert.throws(() => validateSignatureDraft({ ...valid(), strokes: Array.from({ length: 129 }, () => valid().strokes[0]) }));
   assert.throws(() => validateSignatureDraft({ ...valid(), strokes: [Array.from({ length: 12001 }, (_, t) => ({ x: 1, y: 1, t }))] }));
 });
+
+test('rejects stationary taps even across multiple strokes', () => {
+  const tap = (x, y) => [{ x, y, t: 0 }, { x, y, t: 10 }];
+  assert.throws(() => validateSignatureDraft({ ...valid(), strokes: [tap(1, 2), tap(3, 4)] }), /no drawn movement/);
+});
+test('returns detached normalized data without unvalidated fields', () => {
+  const draft = valid();
+  draft.approved = true;
+  draft.strokes[0][0].extra = 'untrusted';
+  const result = validateSignatureDraft(draft);
+  assert.deepEqual(result, valid());
+  draft.strokes[0][0].x = 999;
+  assert.equal(result.strokes[0][0].x, 1);
+});
