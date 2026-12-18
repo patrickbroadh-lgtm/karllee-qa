@@ -22,11 +22,14 @@ export function validateSignatureDraft(value: unknown): SignatureDraft {
   if (!Array.isArray(draft.strokes) || draft.strokes.length < 1 || draft.strokes.length > MAX_STROKES)
     throw new Error('Invalid signature strokes.');
   let count = 0;
+  let hasMovement = false;
+  const strokes: SignatureStroke[] = [];
   for (const stroke of draft.strokes) {
     if (!Array.isArray(stroke) || stroke.length < 2) throw new Error('Invalid signature stroke.');
     count += stroke.length;
     if (count > MAX_POINTS) throw new Error('Signature draft too large.');
     let previousTime = -Infinity;
+    const cleanStroke: SignatureStroke = [];
     for (const point of stroke) {
       if (!point || typeof point !== 'object' || Array.isArray(point) ||
           !Number.isFinite(point.x) || !Number.isFinite(point.y) || !Number.isFinite(point.t) ||
@@ -34,8 +37,14 @@ export function validateSignatureDraft(value: unknown): SignatureDraft {
           point.y < 0 || point.y > (draft.height as number) ||
           point.t < 0 || point.t < previousTime)
         throw new Error('Invalid signature point.');
+      const previous = cleanStroke[cleanStroke.length - 1];
+      if (previous && (previous.x !== point.x || previous.y !== point.y)) hasMovement = true;
+      cleanStroke.push({ x: point.x, y: point.y, t: point.t });
       previousTime = point.t;
     }
+    strokes.push(cleanStroke);
   }
-  return draft as SignatureDraft;
+  if (!hasMovement) throw new Error('Signature draft has no drawn movement.');
+  // Return only validated fields, detached from mutable caller-owned arrays.
+  return { width: draft.width as number, height: draft.height as number, strokes };
 }
