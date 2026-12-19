@@ -22,7 +22,20 @@ export function validateOfflineDraftEnvelope(value: unknown): OfflineDraftEnvelo
   if (typeof record.kind !== 'string' || !KINDS.includes(record.kind)) throw new Error('Offline operation cannot be queued');
   if (typeof record.createdAt !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,3})?Z$/.test(record.createdAt) || !Number.isFinite(Date.parse(record.createdAt))) throw new Error('Invalid draft timestamp');
   if (typeof record.payloadRef !== 'string' || record.payloadRef.length < 1 || record.payloadRef.length > 256 || !/^[a-zA-Z0-9_./-]+$/.test(record.payloadRef) || record.payloadRef.startsWith('/') || record.payloadRef.split('/').includes('..')) throw new Error('Invalid local payload reference');
-  return record as unknown as OfflineDraftEnvelope;
+  // Reject dates that Date.parse silently rolls into the next month.
+  const timestamp = record.createdAt as string;
+  const canonical = timestamp.replace(/(?:\.(\d{1,3}))?Z$/, (_, fraction: string | undefined) => '.' + (fraction ?? '').padEnd(3, '0') + 'Z');
+  if (new Date(timestamp).toISOString() !== canonical) throw new Error('Invalid draft timestamp');
+  if ((record.payloadRef as string).split('/').some(segment => segment === '' || segment === '.')) throw new Error('Invalid local payload reference');
+  // Detach validated fields from the caller's mutable record.
+  return {
+    id: record.id as string,
+    userId: record.userId as string,
+    projectId: record.projectId as string,
+    kind: record.kind as OfflineDraftKind,
+    createdAt: timestamp,
+    payloadRef: record.payloadRef as string,
+  };
 }
 /** Prevent one signed-in account from replaying another account's queued drafts. */
 export function assertOfflineDraftOwner(draft: OfflineDraftEnvelope, activeUserId: string, activeProjectId: string): void {
