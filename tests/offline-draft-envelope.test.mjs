@@ -20,3 +20,22 @@ test('blocks cross-user and cross-project replay', () => {
   assert.throws(() => assertOfflineDraftOwner(valid,projectId,projectId));
   assert.throws(() => assertOfflineDraftOwner(valid,userId,userId));
 });
+
+test('rejects rolled-over calendar dates and accepts valid fractional timestamps', () => {
+  for (const createdAt of ['2026-02-30T08:00:00Z', '2026-11-31T08:00:00Z', '2026-11-20T24:00:00Z'])
+    assert.throws(() => validateOfflineDraftEnvelope({...draft, createdAt}));
+  for (const createdAt of ['2024-02-29T08:00:00Z', '2026-11-20T08:00:00.1Z', '2026-11-20T08:00:00.123Z'])
+    assert.equal(validateOfflineDraftEnvelope({...draft, createdAt}).createdAt, createdAt);
+});
+test('rejects ambiguous local path aliases', () => {
+  for (const payloadRef of ['drafts//note', 'drafts/./note', 'drafts/note/', '.'])
+    assert.throws(() => validateOfflineDraftEnvelope({...draft, payloadRef}));
+});
+test('validated envelope is detached from caller-owned record', () => {
+  const input = {...draft};
+  const validated = validateOfflineDraftEnvelope(input);
+  input.userId = projectId;
+  input.payloadRef = '../secret';
+  assert.deepEqual(validated, draft);
+  assert.doesNotThrow(() => assertOfflineDraftOwner(validated,userId,projectId));
+});
