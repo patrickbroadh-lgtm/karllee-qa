@@ -40,6 +40,10 @@ export default function EvidenceScreen() {
   const { session } = useAuth();
   const insets = useSafeAreaInsets();
   const [organisationId, setOrganisationId] = useState('');
+  const contextKey = `${session?.user.id ?? ''}:${inspectionId ?? ''}`;
+  const currentContext = useRef(contextKey);
+  currentContext.current = contextKey;
+  const [loadedContext, setLoadedContext] = useState('');
   const [heading, setHeading] = useState('');
   const [canUpload, setCanUpload] = useState(false);
   const [items, setItems] = useState<EvidenceItem[]>([]);
@@ -56,6 +60,8 @@ export default function EvidenceScreen() {
     setError('');
     setNotice('');
     setOrganisationId('');
+    setLoadedContext('');
+    setHeading('');
     setCanUpload(false);
     setItems([]);
     if (!inspectionId || !session?.user.id) {
@@ -81,6 +87,7 @@ export default function EvidenceScreen() {
         const files = await listEvidence(project.organisation_id, inspectionId);
         if (!active) return;
         setOrganisationId(project.organisation_id);
+        setLoadedContext(contextKey);
         setCanUpload(canRecordInspection(member.role));
         setHeading(`${project.name} · Plot ${plot.plot_number} · Stage ${inspection.stage_number} · Attempt ${inspection.attempt}`);
         setItems(files);
@@ -91,10 +98,15 @@ export default function EvidenceScreen() {
       }
     })();
     return () => { active = false; };
-  }, [inspectionId, session?.user.id]);
+  }, [inspectionId, session?.user.id, contextKey]);
+
+  const contextReady = loadedContext === contextKey;
+  function assertCurrentContext() {
+    if (currentContext.current !== contextKey) throw new Error('Inspection or account changed. Select evidence again.');
+  }
 
   async function pickAndUpload(source: 'camera' | 'library') {
-    if (!inspectionId || !organisationId || !canUpload || loading || uploadLock.current) return;
+    if (!inspectionId || !organisationId || !canUpload || !contextReady || loading || uploadLock.current) return;
     uploadLock.current = true;
     setUploading(true);
     setError('');
@@ -122,17 +134,20 @@ export default function EvidenceScreen() {
       }
       // Reject renamed or transcoded files whose actual bytes disagree with MIME.
       assertPhotoSignature(bytes, prepared.contentType);
+      assertCurrentContext();
       const { error: uploadError } = await supabase.storage.from(BUCKET)
         .upload(prepared.path, bytes, { contentType: prepared.contentType, upsert: false });
       if (uploadError) throw uploadError;
+      if (currentContext.current !== contextKey) return;
       setNotice('Evidence uploaded. The original inspection record remains unchanged.');
       try {
-        setItems(await listEvidence(organisationId, inspectionId));
+        const refreshed = await listEvidence(organisationId, inspectionId);
+        if (currentContext.current === contextKey) setItems(refreshed);
       } catch {
-        setNotice('Upload succeeded, but the evidence list could not refresh. Reopen to confirm.');
+        if (currentContext.current === contextKey) setNotice('Upload succeeded, but the evidence list could not refresh. Reopen to confirm.');
       }
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : 'Evidence upload failed.');
+      if (currentContext.current === contextKey) setError(uploadError instanceof Error ? uploadError.message : 'Evidence upload failed.');
     } finally {
       uploadLock.current = false;
       setUploading(false);
@@ -140,7 +155,7 @@ export default function EvidenceScreen() {
   }
 
   async function pickCertificateAndUpload() {
-    if (!inspectionId || !organisationId || !canUpload || loading || uploadLock.current) return;
+    if (!inspectionId || !organisationId || !canUpload || !contextReady || loading || uploadLock.current) return;
     uploadLock.current = true;
     setUploading(true);
     setError('');
@@ -163,17 +178,20 @@ export default function EvidenceScreen() {
         throw new Error('PDF changed while being read. Please select it again.');
       }
       assertPdfHeader(bytes);
+      assertCurrentContext();
       const { error: uploadError } = await supabase.storage.from(BUCKET)
         .upload(prepared.path, bytes, { contentType: prepared.contentType, upsert: false });
       if (uploadError) throw uploadError;
+      if (currentContext.current !== contextKey) return;
       setNotice('PDF evidence attached to this inspection attempt. The inspection record remains unchanged.');
       try {
-        setItems(await listEvidence(organisationId, inspectionId));
+        const refreshed = await listEvidence(organisationId, inspectionId);
+        if (currentContext.current === contextKey) setItems(refreshed);
       } catch {
-        setNotice('PDF uploaded, but the evidence list could not refresh. Reopen to confirm.');
+        if (currentContext.current === contextKey) setNotice('PDF uploaded, but the evidence list could not refresh. Reopen to confirm.');
       }
     } catch (uploadError) {
-      setError(uploadError instanceof Error ? uploadError.message : 'PDF attachment failed.');
+      if (currentContext.current === contextKey) setError(uploadError instanceof Error ? uploadError.message : 'PDF attachment failed.');
     } finally {
       uploadLock.current = false;
       setUploading(false);
@@ -181,7 +199,7 @@ export default function EvidenceScreen() {
   }
 
   async function openEvidence(name: string) {
-    if (!organisationId || !inspectionId) return;
+    if (!organisationId || !inspectionId || !contextReady || loading) return;
     setError('');
     try {
       // Short-lived private link; never make the bucket public.
@@ -189,9 +207,10 @@ export default function EvidenceScreen() {
       const { data, error: signedError } = await supabase.storage.from(BUCKET)
         .createSignedUrl(path, 60);
       if (signedError || !data?.signedUrl) throw signedError ?? new Error('Unable to open evidence');
+      assertCurrentContext();
       await Linking.openURL(data.signedUrl);
     } catch {
-      setError('Unable to open evidence. Check your membership and connection.');
+      if (currentContext.current === contextKey) setError('Unable to open evidence. Check your membership and connection.');
     }
   }
 
@@ -204,12 +223,12 @@ export default function EvidenceScreen() {
         <Text style={styles.link}>← Back to inspection</Text>
       </Pressable>
       <Text style={styles.title}>Inspection evidence</Text>
-      <Text style={styles.heading}>{heading}</Text>
+      <Text style={styles.heading}>{contextReady ? heading : ''}</Text>
       <Text style={styles.hint}>Photographs and PDF documents are stored privately against this specific inspection attempt. Evidence cannot be overwritten or deleted by app users. Avoid unnecessary personal information.</Text>
       {loading ? <ActivityIndicator color="#163A5F" /> : null}
       {error ? <Text accessibilityRole="alert" style={styles.error}>{error}</Text> : null}
       {notice ? <Text accessibilityRole="alert" style={styles.notice}>{notice}</Text> : null}
-      {!loading && organisationId && canUpload ? (
+      {!loading && contextReady && organisationId && canUpload ? (
         <View style={styles.actions}>
           <Pressable accessibilityRole="button" disabled={uploading} style={styles.button}
             onPress={() => void pickAndUpload('camera')}>
@@ -221,15 +240,15 @@ export default function EvidenceScreen() {
           </Pressable>
         </View>
       ) : null}
-      {!loading && organisationId && canUpload ? (
+      {!loading && contextReady && organisationId && canUpload ? (
         <Pressable accessibilityRole="button" disabled={uploading}
           style={[styles.button, { marginTop: 10 }]}
           onPress={() => void pickCertificateAndUpload()}>
           <Text style={styles.buttonText}>{uploading ? 'Uploading…' : 'Attach PDF certificate / document'}</Text>
         </Pressable>
       ) : null}
-      {!loading && organisationId && !canUpload ? <Text style={styles.hint}>Read-only: your role cannot upload evidence.</Text> : null}
-      {!loading && organisationId ? (
+      {!loading && contextReady && organisationId && !canUpload ? <Text style={styles.hint}>Read-only: your role cannot upload evidence.</Text> : null}
+      {!loading && contextReady && organisationId ? (
         <View style={styles.card}>
           <Text style={styles.section}>Stored evidence ({items.length})</Text>
           {items.length === 0 ? <Text style={styles.hint}>No evidence uploaded for this inspection.</Text> : null}
